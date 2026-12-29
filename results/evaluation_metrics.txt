@@ -1,0 +1,55 @@
+Pneumonia detection test evaluation
+
+Model configuration
+Architecture: ResNet18
+Training mode: fine-tune
+Checkpoint: /content/pneumonia/models/resnet18_fn_fine_tuned.pth
+class_names: ['NORMAL', 'PNEUMONIA']
+loss: CrossEntropyLoss
+class_weights: [1.0, 2.0]
+checkpoint_selection: validation pneumonia recall, then specificity, F1-score, and precision
+Selected pneumonia threshold: 0.87
+
+Dataset split information
+Validation: stratified image-level 80/20 split from original train directory, seed 42.
+Test: original held-out test directory; not used to select the checkpoint or threshold. Patient-level overlap cannot be ruled out.
+train.csv: 4185 images (NORMAL=1079, PNEUMONIA=3106)
+val.csv: 1047 images (NORMAL=270, PNEUMONIA=777)
+Test: 624 images (NORMAL=234, PNEUMONIA=390)
+
+Test metrics (PNEUMONIA is the positive class)
+Accuracy: 0.8510
+Precision: 0.8100
+Recall / Sensitivity: 0.9949
+Specificity: 0.6111
+F1-score: 0.8930
+ROC-AUC: 0.9354
+PR-AUC (average precision): 0.9409
+TP: 388
+TN: 143
+FP: 91
+FN: 2
+
+Confusion matrix (rows=true NORMAL/PNEUMONIA, columns=predicted NORMAL/PNEUMONIA)
+[[143  91]
+ [  2 388]]
+
+Per-class classification report
+              precision    recall  f1-score   support
+
+      NORMAL     0.9862    0.6111    0.7546       234
+   PNEUMONIA     0.8100    0.9949    0.8930       390
+
+    accuracy                         0.8510       624
+   macro avg     0.8981    0.8030    0.8238       624
+weighted avg     0.8761    0.8510    0.8411       624
+
+Validation recall target
+Configured pneumonia recall target: 98.00%
+Validation target achieved: yes
+Validation recall at selected threshold: 0.9923
+
+Test summary
+The test set contains 2 false negative(s) among 390 pneumonia-positive image(s). Pneumonia recall is 0.9949 at threshold 0.87.
+
+Caution: the validation split is image-level; patient identifiers are not available to rule out patient-level leakage.

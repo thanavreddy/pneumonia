@@ -1,0 +1,10 @@
+{
+  "threshold": 0.87,
+  "recall_target": 0.98,
+  "validation_recall": 0.9922779922779923,
+  "validation_specificity": 0.9925925925925926,
+  "target_met": true,
+  "selection_reason": "Maximum specificity among thresholds meeting the validation pneumonia recall target.",
+  "checkpoint": "models/resnet18_fn_fine_tuned.pth",
+  "training_mode": "fine-tune"
+}
