@@ -28,5 +28,6 @@ env/
 .DS_Store
 Thumbs.db
 
-
 *data
+
+statuspdf.pdf
