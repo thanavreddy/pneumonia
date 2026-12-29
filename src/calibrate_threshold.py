@@ -68,7 +68,7 @@ def main():
             )
 
     threshold_rows = []
-    for step in range(10, 91):
+    for step in range(101):
         threshold = step / 100
         predictions = predict_labels(pneumonia_probabilities, threshold)
         metrics = binary_metrics(true_labels, predictions)
