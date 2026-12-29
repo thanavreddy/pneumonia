@@ -8,12 +8,19 @@ from matplotlib import colormaps
 from torch import nn
 from torch.utils.data import DataLoader
 
+from classification import (
+    CLASS_NAMES,
+    DEFAULT_MODEL,
+    load_model_checkpoint,
+    load_threshold,
+    predict_labels,
+)
+from dataset import CLASS_TO_LABEL
 from model import create_model
 from prepare_data import create_dataloaders
 
 
 BATCH_SIZE = 16
-CLASS_NAMES = ["NORMAL", "PNEUMONIA"]
 
 IMAGENET_MEAN = np.array(
     [0.485, 0.456, 0.406],
@@ -196,6 +203,7 @@ def find_correct_pneumonia_sample(
     model: nn.Module,
     data_loader: DataLoader,
     device: torch.device,
+    threshold: float,
 ) -> tuple[
     torch.Tensor,
     int,
@@ -220,24 +228,25 @@ def find_correct_pneumonia_sample(
                 dim=1,
             )
 
-            predictions = outputs.argmax(
-                dim=1
+            predicted_labels = predict_labels(
+                probabilities[:, CLASS_TO_LABEL["PNEUMONIA"]].cpu().tolist(),
+                threshold,
             )
 
             for index in range(
                 images.size(0)
             ):
                 true_label = labels[index].item()
-                predicted_label = predictions[index].item()
+                predicted_label = predicted_labels[index]
 
                 if (
-                    true_label == 1
-                    and predicted_label == 1
+                    true_label == CLASS_TO_LABEL["PNEUMONIA"]
+                    and predicted_label == CLASS_TO_LABEL["PNEUMONIA"]
                 ):
                     pneumonia_probability = (
                         probabilities[
                             index,
-                            1,
+                            CLASS_TO_LABEL["PNEUMONIA"],
                         ].item()
                     )
 
@@ -298,7 +307,7 @@ def main() -> None:
     model_path = (
         project_root
         / "models"
-        / "resnet18.pth"
+        / DEFAULT_MODEL.name
     )
 
     figures_dir = (
@@ -316,6 +325,9 @@ def main() -> None:
         raise FileNotFoundError(
             f"Model not found:\n{model_path}"
         )
+
+    threshold_data = load_threshold(project_root, model_path)
+    threshold = float(threshold_data["threshold"])
 
     device = torch.device(
         "cuda"
@@ -340,13 +352,7 @@ def main() -> None:
         use_pretrained=False,
     )
 
-    model.load_state_dict(
-        torch.load(
-            model_path,
-            map_location=device,
-            weights_only=True,
-        )
-    )
+    load_model_checkpoint(model, model_path, device)
 
     model = model.to(device)
     model.eval()
@@ -360,6 +366,7 @@ def main() -> None:
         model=model,
         data_loader=test_loader,
         device=device,
+        threshold=threshold,
     )
 
     print(

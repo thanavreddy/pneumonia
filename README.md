@@ -1,75 +1,40 @@
 # Chest X-ray Pneumonia Detection
 
-A beginner-friendly binary image classification project using a pretrained ResNet18 model.
-The model predicts whether a chest X-ray shows **NORMAL** or **PNEUMONIA**.
+Binary chest X-ray classification with ImageNet-pretrained ResNet18. The positive
+class is **PNEUMONIA**; training checkpoint selection and calibrated prediction
+prioritize pneumonia recall to reduce false negatives.
 
-No model comparisons, ensemble, or hyperparameter optimization are used. The goal is
-to provide a small, understandable PyTorch implementation that can be explained in an
-AI/ML interview.
+This is an educational project, not a medical device or a substitute for clinical
+diagnosis.
 
-## Project structure
+## Dataset and split
 
-```text
-pneunomia/
-├── data/
-│   ├── raw/chest_xray/
-│   └── splits/
-├── models/
-├── results/
-│   ├── training/
-│   └── evaluation/
-├── src/
-│   ├── create_splits.py
-│   ├── dataset.py
-│   ├── transforms.py
-│   ├── prepare_data.py
-│   ├── model.py
-│   ├── train.py
-│   ├── evaluate.py
-│   ├── predict.py
-│   └── gradcam.py
-├── requirements.txt
-└── README.md
-```
-
-## Dataset
-
-Use the **Chest X-ray Images (Pneumonia)** dataset from Kaggle:
-
-https://www.kaggle.com/datasets/paultimothymooney/chest-xray-pneumonia
-
-Place it in this directory:
+Download the Chest X-ray Images (Pneumonia) dataset from
+[Kaggle](https://www.kaggle.com/datasets/paultimothymooney/chest-xray-pneumonia)
+and place it under:
 
 ```text
 data/raw/chest_xray/
-├── train/
-│   ├── NORMAL/
-│   └── PNEUMONIA/
-├── val/
-└── test/
-    ├── NORMAL/
-    └── PNEUMONIA/
+├── train/{NORMAL,PNEUMONIA}/
+├── val/{NORMAL,PNEUMONIA}/
+└── test/{NORMAL,PNEUMONIA}/
 ```
 
-The original validation folder is too small for reliable model validation. The script
-creates a new stratified validation set from the original training images:
+Generate a stratified validation split from the original `train` folder:
 
 ```bash
 python src/create_splits.py
 ```
 
-This split uses random seed 42 and keeps 20% of the original training data for
-validation. The test set remains completely separate and is not used during training.
+This produces `data/splits/train.csv` and `data/splits/val.csv` with an 80/20 split
+and random seed 42. The original `test` folder is used only for the final evaluation;
+it is never used for training or threshold selection.
 
-### Data-split limitation
-
-The split is performed at the **image level**, not the patient level. The commonly
-distributed dataset does not provide a reliable patient identifier for every image.
-Different views or repeated X-rays from the same patient could therefore appear in
-both training and validation data. If patient identifiers become available, perform
-the split using patient IDs instead of individual filenames to prevent patient-level
-data leakage. The independent test set should remain untouched during both modes of
-training and model selection.
+**Leakage limitation:** this is an image-level split, not a patient-level split. The
+distributed data does not provide a reliable patient ID for grouping, so multiple
+images from one patient may be present across training, validation, or original test
+folders. If reliable patient IDs become available, split by patient before training.
+Validation/test metrics may otherwise be optimistic.
 
 ## Setup
 
@@ -77,130 +42,128 @@ training and model selection.
 pip install -r requirements.txt
 ```
 
-## Train
+Images are converted to RGB, resized to 224 × 224, converted to tensors, and normalized
+with ImageNet mean and standard deviation. Validation, test, calibration, and single
+image prediction use the same deterministic preprocessing. Training adds only mild
+rotation and translation/scale augmentation; strong blur and intensity jitter are not
+used.
 
-Full fine-tuning (the default):
+## Training
 
-```bash
-python src/train.py --mode fine-tune --epochs 5 --batch-size 16 --learning-rate 0.0001
-```
-
-Frozen feature extractor:
-
-```bash
-python src/train.py --mode freeze --epochs 5 --batch-size 16 --learning-rate 0.0001
-```
-
-Full fine-tuning updates every ResNet18 weight. Frozen mode loads pretrained ImageNet
-weights, freezes the convolutional feature extractor, replaces the 1000-class
-fully connected layer with a 2-class layer, and trains only that new layer.
-
-Training saves the best checkpoint for the selected mode:
-
-- Full fine-tuning: `models/resnet18.pth`
-- Frozen features: `models/resnet18_feature_extractor.pth`
-
-It also saves mode-specific history and plot files under `results/training/`:
-
-- Fine-tuning: `training_history_fine_tuned.csv`,
-  `training_loss_fine_tuned.png`, `training_accuracy_fine_tuned.png`
-- Frozen features: `training_history_feature_extractor.csv`,
-  `training_loss_feature_extractor.png`, `training_accuracy_feature_extractor.png`
-
-The checkpoint is saved when macro F1 on the validation set improves. Training history
-also reports validation accuracy, precision, recall, and F1.
-
-## Evaluate
+Full fine-tuning:
 
 ```bash
-python src/evaluate.py
-python src/evaluate.py --model models/resnet18_feature_extractor.pth
+python src/train.py --mode fine-tune --epochs 5 --batch-size 16 --learning-rate 0.0001 --pneumonia-weight 2.0
 ```
 
-Evaluation uses the independent test set and reports accuracy, precision, recall,
-F1-score, and the confusion matrix. It saves:
-
-- `results/evaluation/classification_report.txt`
-- `results/evaluation/confusion_matrix.png`
-
-## Predict
+Frozen ResNet18 feature extractor (only the final linear layer is updated):
 
 ```bash
-python src/predict.py path/to/xray.jpeg
-python src/predict.py path/to/xray.jpeg --model models/resnet18_feature_extractor.pth
+python src/train.py --mode freeze --epochs 5 --batch-size 16 --learning-rate 0.0001 --pneumonia-weight 2.0
 ```
 
-Example output:
+`CrossEntropyLoss` gives PNEUMONIA a configurable higher class weight (default 2.0)
+to increase the penalty for missed pneumonia examples. This is a starting setting,
+not a guarantee of higher recall; validate the resulting model. Weighted sampling is
+not used.
 
-```text
-Prediction: PNEUMONIA
-Probability: 98.42%
+Checkpoint selection compares validation predictions at a 0.50 pneumonia threshold:
+it prioritizes pneumonia recall, then specificity, F1, and precision. A separate
+validation-only calibration later selects the deployment threshold. New FN-focused
+checkpoints use separate filenames
+so an existing `models/resnet18.pth` baseline is not overwritten:
+
+- Fine-tuning: `models/resnet18_fn_fine_tuned.pth`
+- Frozen features: `models/resnet18_fn_feature_extractor.pth`
+
+Model weights are saved with their configuration and training mode. Per-mode training
+history and plots are saved under `results/training/` with an `fn_` prefix.
+
+## Calibrate the pneumonia threshold
+
+After training, select a probability threshold using only the validation set:
+
+```bash
+python src/calibrate_threshold.py --model models/resnet18_fn_fine_tuned.pth
 ```
+
+For the frozen model, pass `models/resnet18_fn_feature_extractor.pth` instead.
+Calibration tests thresholds from 0.10 to 0.90 in 0.01 increments and chooses the
+highest-specificity threshold with validation pneumonia recall of at least 98%.
+If none meets the target, it reports that fact and saves a fallback threshold chosen
+by highest attainable recall, then specificity. Inspect that report before proceeding.
+
+Outputs:
+
+- `models/threshold.json` — selected threshold, validation target status, and checkpoint
+  identity. Evaluation and prediction reject a threshold calibrated for a different
+  checkpoint.
+- `results/threshold_analysis.txt` — recall, specificity, precision, F1, and FN count
+  at every evaluated threshold.
+
+## Independent test evaluation
+
+Evaluate the same checkpoint that was calibrated:
+
+```bash
+python src/evaluate.py --model models/resnet18_fn_fine_tuned.pth
+```
+
+Or, if using the frozen model:
+
+```bash
+python src/evaluate.py --model models/resnet18_fn_feature_extractor.pth
+```
+
+The independent test set is evaluated once with the threshold already chosen on
+validation. Metrics treat PNEUMONIA as positive and include accuracy, precision,
+recall/sensitivity, specificity, F1, ROC-AUC, PR-AUC (average precision), TP/TN/FP/FN,
+confusion matrix, and per-class classification report. Undefined metrics are labeled
+`undefined` when their denominator or required class is absent.
+
+Actual run outputs are:
+
+- `results/evaluation_metrics.txt`
+- `results/confusion_matrix.png`
+
+No metric values are supplied in advance; these files are created only after running
+the corresponding scripts against the actual dataset and saved checkpoint.
+
+## Single-image prediction
+
+Prediction uses the same checkpoint and calibrated threshold:
+
+```bash
+python src/predict.py path/to/xray.jpeg --model models/resnet18_fn_fine_tuned.pth
+```
+
+The command reports the class, `P(PNEUMONIA)`, and the threshold. Run threshold
+calibration first; prediction intentionally errors if `models/threshold.json` is
+missing or belongs to a different checkpoint.
 
 ## Optional Grad-CAM
 
-Grad-CAM is kept as an optional, separate explainability feature:
+Grad-CAM remains optional and visualizes a correctly classified pneumonia image from
+the test set using the calibrated threshold:
 
 ```bash
 python src/gradcam.py
 ```
 
-It creates visualizations under `results/explainability/`.
+It reads `models/resnet18_fn_fine_tuned.pth` and `models/threshold.json`, and writes
+visualizations under `results/explainability/`.
 
-## Google Colab
-
-1. Upload this repository or clone it.
-2. Enable GPU under **Runtime > Change runtime type > T4 GPU**.
-3. Download and place the Kaggle dataset under `data/raw/chest_xray/`.
-4. Install dependencies:
-
-```python
-%pip install -r requirements.txt
-```
-
-5. Change to the project directory:
-
-```python
-%cd /content/pneunomia
-```
-
-6. Create the split and train:
+## Execution sequence
 
 ```bash
-!python src/create_splits.py
-!python src/train.py --mode fine-tune --epochs 5 --batch-size 16 --learning-rate 0.0001
-!python src/evaluate.py --model models/resnet18.pth
+python src/create_splits.py
+python src/train.py --mode fine-tune --epochs 5 --batch-size 16 --learning-rate 0.0001 --pneumonia-weight 2.0
+python src/calibrate_threshold.py --model models/resnet18_fn_fine_tuned.pth
+python src/evaluate.py --model models/resnet18_fn_fine_tuned.pth
+python src/predict.py path/to/xray.jpeg --model models/resnet18_fn_fine_tuned.pth
 ```
 
-When running in Colab, the split CSV files and trained model can be saved in Google
-Drive if the session is restarted. The Kaggle dataset itself must be downloaded again
-unless it is stored persistently.
-
-## Complete ML pipeline
-
-1. **Dataset split:** Normal and pneumonia images are separated and split reproducibly.
-   The test set is kept independent.
-2. **Preprocessing:** Every image is converted to RGB, resized to 224 × 224, converted
-   to a tensor, and normalized with ImageNet mean and standard deviation.
-3. **Transfer learning:** ResNet18 is loaded with pretrained ImageNet weights.
-4. **Final layer:** The original 1000-class fully connected layer is replaced by a
-   2-class linear layer.
-5. **Training:** Adam minimizes CrossEntropyLoss. Training and validation loss and
-   accuracy are tracked each epoch.
-6. **Model selection:** The model state with the highest macro-validation-F1 score is
-   saved. This is preferable to checkpoint selection by loss or a single metric.
-7. **Evaluation:** The saved model is tested on images it never saw during training
-   or validation. Accuracy, precision, recall, F1-score, and a confusion matrix describe
-   performance.
-8. **Prediction:** A new X-ray is transformed in the same way as validation images,
-   passed through ResNet18, and classified using softmax probabilities.
-
-## Interview explanation
-
-Chest X-ray images are loaded from `NORMAL` and `PNEUMONIA` folders and converted into
-PyTorch tensors. The pretrained ResNet18 provides learned image features from ImageNet,
-while the final fully connected layer is trained to produce exactly two outputs.
-CrossEntropyLoss measures the difference between predicted class scores and true labels,
-and Adam updates the network weights. The model is evaluated on the independent test
-set using multiple metrics, not only accuracy, because class imbalance and false negatives
-can make a simple accuracy score misleading.
+The threshold JSON and report files are runtime outputs; no precomputed or fabricated
+evaluation results are included. Keep the existing baseline checkpoint/results for a
+side-by-side comparison, and compare models using validation-selected thresholds and
+the untouched test set.

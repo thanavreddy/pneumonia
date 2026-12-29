@@ -84,11 +84,5 @@ def main() -> None:
     print("Raw outputs:")
     print(outputs)
 
-    predicted_labels = outputs.argmax(dim=1)
-
-    print()
-    print(f"Predicted labels: {predicted_labels}")
-
-
 if __name__ == "__main__":
     main()

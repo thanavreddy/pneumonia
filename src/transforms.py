@@ -20,36 +20,18 @@ def get_train_transforms() -> transforms.Compose:
             # 所有图片统一为 ResNet18 使用的 224 × 224
             transforms.Resize((IMAGE_SIZE, IMAGE_SIZE)),
 
-            # 模拟患者拍片时轻微的身体倾斜
+            # Keep geometric augmentation mild so lung findings remain visible.
             transforms.RandomRotation(
-                degrees=7,
+                degrees=5,
                 fill=0,
             ),
 
-            # 模拟轻微的位置、缩放和成像角度变化
+            # Small translation and scale changes only.
             transforms.RandomAffine(
                 degrees=0,
-                translate=(0.05, 0.05),
-                scale=(0.95, 1.05),
-                shear=3,
+                translate=(0.02, 0.02),
+                scale=(0.98, 1.02),
                 fill=0,
-            ),
-
-            # 模拟不同设备和曝光条件造成的亮度、对比度差异
-            transforms.ColorJitter(
-                brightness=0.15,
-                contrast=0.15,
-            ),
-
-            # 以较低概率模拟轻微模糊
-            transforms.RandomApply(
-                [
-                    transforms.GaussianBlur(
-                        kernel_size=3,
-                        sigma=(0.1, 1.0),
-                    )
-                ],
-                p=0.20,
             ),
 
             # 将 PIL 图片转换成 PyTorch Tensor
